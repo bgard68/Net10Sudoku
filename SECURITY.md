@@ -38,8 +38,9 @@ that was reviewed.
 - **Circuit resource exhaustion.** Interactive Server holds per-connection
   state, so anything letting one client open many circuits, or make one circuit
   consume disproportionate CPU or memory, is a genuine denial of service. The
-  rate limiter and the circuit options exist for this; a way around them is
-  worth knowing.
+  rate limiter, the per-circuit puzzle allowance and the circuit options exist
+  for this; a way around them is worth knowing. Known already: the allowance
+  does not add up across circuits, so many circuits at once get one each.
 - **Host-header handling.** `AllowedHosts` is an explicit allow-list rather
   than `*`, deliberately, because a wildcard permits host-header injection and
   cache poisoning. A way to get an unexpected Host accepted is a real finding.

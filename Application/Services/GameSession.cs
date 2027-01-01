@@ -65,11 +65,23 @@ public sealed class GameSession
     public async Task StartNewAsync(Difficulty difficulty)
     {
         if (IsGenerating) return;
+        var wasSolved = IsSolved;
         IsGenerating = true;
         IsSolved = false;
         Message = $"Generating {difficulty} puzzle...";
 
-        await _game.NewAsync(difficulty);
+        try
+        {
+            await _game.NewAsync(difficulty);
+        }
+        catch (PuzzleAllowanceExceededException)
+        {
+            // Nothing was generated, so the game on screen carries on.
+            IsGenerating = false;
+            IsSolved = wasSolved;
+            Message = "That's a lot of new puzzles at once - wait a moment, then try again.";
+            return;
+        }
 
         IsGenerating = false;
         CurrentDifficulty = difficulty;

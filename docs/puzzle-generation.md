@@ -75,7 +75,8 @@ Measured medians per generated puzzle, band-grading retries included:
 | Professional | 6.1 ms | 23 ms |
 
 Generation still runs off the UI thread (`Task.Run`) so a Blazor circuit
-stays responsive regardless.
+stays responsive regardless. Each circuit may generate 10 puzzles at once and
+then one every 2 seconds - see [security](security.md).
 
 ## Correctness backstop
 

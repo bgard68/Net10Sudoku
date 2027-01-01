@@ -143,6 +143,83 @@ public class SecurityPostureTests : IClassFixture<WebApplicationFactory<Program>
         Assert.True(options.ForwardedHeaders.HasFlag(ForwardedHeaders.XForwardedFor));
     }
 
+    // ASPNETCORE_FORWARDEDHEADERS_ENABLED reaches configuration as
+    // ForwardedHeaders_Enabled and adds the framework's own pass. With the
+    // app's pass on top, the second one read the entry the caller wrote, and
+    // varying it bought a fresh limit per request.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    [InlineData("true")]
+    [InlineData("TRUE")]
+    public async Task RateLimit_CallerVariesTheForwardedForTheyWrote_StillRefusesPast240(string? hostSwitch)
+    {
+        using var factory = ProductionWithForwardedHeadersSwitch(hostSwitch);
+        using var client = factory.CreateClient();
+
+        var refused = await CountRefused(client, 260, i => $"9.9.{i / 250}.{i % 250 + 1}, 198.51.100.9");
+
+        Assert.Equal(20, refused);
+    }
+
+    // HSTS is only sent when the app believes the request was HTTPS, which
+    // makes it a view of the scheme from outside. The proxy's entry is the
+    // rightmost; "http" before it is what a caller could have written.
+    [Theory]
+    [InlineData(null, "https", true)]
+    [InlineData("false", "https", true)]
+    [InlineData("true", "https", true)]
+    [InlineData(null, "http, https", true)]
+    [InlineData("true", "http, https", true)]
+    [InlineData(null, "https, http", false)]
+    [InlineData("true", "https, http", false)]
+    public async Task ForwardedProto_AnyHostSwitch_TheProxysEntryDecidesTheScheme(string? hostSwitch, string proto, bool seenAsHttps)
+    {
+        using var factory = ProductionWithForwardedHeadersSwitch(hostSwitch);
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/app.css");
+        request.Headers.Host = "blazor-sudoku-net10.azurewebsites.net"; // HSTS skips localhost
+        request.Headers.Add("X-Forwarded-For", "9.9.9.9, 198.51.100.9");
+        request.Headers.Add("X-Forwarded-Proto", proto);
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(seenAsHttps, response.Headers.Contains("Strict-Transport-Security"));
+    }
+
+    [Fact]
+    public async Task RateLimit_Ipv6CallerVariesAddressInsideOneSlash64_IsCountedAsOneClient()
+    {
+        using var factory = Production();
+        using var client = factory.CreateClient();
+
+        var sameNetwork = await CountRefused(client, 260, i => $"2001:db8:0:1::{i + 1:x}");
+        var nextNetwork = await CountRefused(client, 1, _ => "2001:db8:0:2::1");
+
+        Assert.Equal(20, sameNetwork);
+        Assert.Equal(0, nextNetwork);
+    }
+
+    private WebApplicationFactory<Program> ProductionWithForwardedHeadersSwitch(string? value) =>
+        _factory.WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Production");
+            if (value is not null) b.UseSetting("ForwardedHeaders_Enabled", value);
+        });
+
+    private static async Task<int> CountRefused(HttpClient client, int requests, Func<int, string> forwardedFor)
+    {
+        var refused = 0;
+        for (var i = 0; i < requests; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/app.css");
+            request.Headers.Add("X-Forwarded-For", forwardedFor(i));
+            using var response = await client.SendAsync(request);
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests) refused++;
+        }
+        return refused;
+    }
+
     [Fact]
     public async Task Get_UnknownHostHeader_IsRejected()
     {

@@ -2,7 +2,7 @@
 
 # Lessons: security
 
-Findings from the DevOps security review, plus the two defects the review itself introduced while fixing them.
+Findings from the DevOps security review, plus the two defects the review itself introduced while fixing them, and a later review of the [abuse limits](#abuse-limit-review-2026-12-31).
 
 ## Security hardening
 
@@ -99,6 +99,108 @@ last and overwrite, plus a test asserting exactly one header is sent.
 **Lesson:** "It works in the browser" is not the same as "it is what I
 declared". Middleware ordering decides who writes last, and a response header
 set too early is a suggestion rather than a decision.
+
+## Abuse-limit review, 2026-12-31
+
+**Who checked:** AI review agents working separately - a red team / application
+security agent (source review) and a DevSecOps agent (hosting, alerts, packages
+and source) - plus a rules reviewer on the finished change. The lead reviewer
+reproduced the attack before anything was changed.
+
+**How:** everything ran locally on a developer PC: the attack and the CPU
+measurements in Release, the checks of the finished fix in Debug. No traffic
+went to the live site, and nothing was measured on Azure. The limits as they
+stand now are described in [security posture](../security.md#runtime-hardening).
+
+### The rate limit a caller could opt out of
+**Bug:** A caller could get a fresh rate limit on every request by inventing an
+address, if the host had `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`.
+
+**How it was attacked:** Each request carried a different made-up left-hand
+`X-Forwarded-For` entry with the same real address last. With the switch on, 260
+of 260 requests were served against a limit of 240. With it off the limit held.
+
+**How it was found:** The red team agent suspected it from the source; the lead
+reviewer confirmed it by running it.
+
+**Root cause:** The switch makes the framework add its own forwarded-headers
+pass, and the app added another. Each pass takes the rightmost remaining entry.
+The first took the proxy's, the second took the one the caller wrote, and the
+limiter used that as the client's identity.
+
+**Fix:** The app leaves out its own pass when the switch is on, so there is
+always exactly one. IPv6 callers are now counted by /64, because rotating
+through the addresses of one network had the same effect as inventing them.
+
+**Proof:** These `SecurityPostureTests` run the real pipeline, and each fails
+when its part of the fix is undone:
+`RateLimit_CallerVariesTheForwardedForTheyWrote_StillRefusesPast240`,
+`ForwardedProto_AnyHostSwitch_TheProxysEntryDecidesTheScheme` and
+`RateLimit_Ipv6CallerVariesAddressInsideOneSlash64_IsCountedAsOneClient`.
+
+**Lesson:** The options were right; the number of passes was not, and an options
+check cannot see that. Test a limit by attacking it through the whole pipeline,
+under every host setting that can change the pipeline.
+
+### The work that never passed the limiter
+**Bug:** One connected player could generate puzzles without limit. The HTTP
+limiter counts requests, and new puzzles are asked for over the open circuit.
+
+**How it was found:** The red team and DevSecOps agents each raised it
+independently from the source. The cost was then measured over 100 puzzles per
+level, as average CPU time:
+
+| Level | Average CPU |
+|---|---|
+| Easy | 0.3 ms |
+| Medium | 6.9 ms (slowest 31 ms) |
+| Hard | 1.4 ms |
+| Professional | 1.9 ms |
+
+These are averages from a separate run, so they differ from the medians in [puzzle generation](../puzzle-generation.md). That is modest for one puzzle, but there was no limit on how many, and the Free
+tier has a daily CPU quota.
+
+**Fix:** A [per-circuit puzzle allowance](../security.md#runtime-hardening),
+spent in `SudokuService`, which both ways of generating go through. A refused
+player sees a short message and keeps the current game.
+
+**Proof:** `PuzzleAllowanceTests`, chiefly
+`NewAsync_BurstSpent_RefusesWithoutGenerating`,
+`New_BurstSpentThroughNewAsync_SharesTheSameAllowance` and
+`StartNewAsync_Refused_SaysSoAndLeavesTheCurrentGameIntact`. Undoing parts of
+the fix also exposed a weak test: the idle-time one first passed without the cap
+it was meant to prove, and was corrected.
+
+**Lesson:** In Blazor Server the HTTP pipeline guards the front door only.
+Anything costly that a circuit can trigger needs its own limit, in the layer
+that does the work rather than on the button.
+
+### The exemption that never happens
+**Bug (in the comment and docs, not the behaviour):** `Program.cs` and the docs
+said a circuit's WebSocket was exempt from the rate limiter. It is not.
+
+**How it was found:** A client that had spent its limit asked a local server for
+a WebSocket upgrade and got 429; a fresh client got 101. The likely reason is
+that `IsWebSocketRequest` is read before the WebSocket middleware has run; that
+part is reasoned, not traced.
+
+**Fix:** The comment and the docs now say what happens. The branch itself is
+still there, as an open decision below.
+
+**Lesson:** A comment about what a limiter skips is a claim. Send the request
+and see.
+
+### What remains
+
+- **Many circuits at once.** Each gets its own allowance and nothing caps the
+  total. Only the HTTP limit on opening circuits slows this down.
+- **The unused WebSocket exemption.** Removing it changes nothing today. Making
+  it work would remove that brake on opening circuits. The cost of the present
+  behaviour is that a player over the limit cannot reconnect until the window
+  resets. Owner's decision.
+- **The live host's switch.** It is not among the app settings, but the host
+  image may set it itself; this was not confirmed. The fix holds either way.
+- **CodeQL** had not run on this change when this was written.
 
 
 [← Lessons index](../lessons-learned.md) · [← Main README](../../README.md)
