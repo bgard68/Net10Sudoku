@@ -86,17 +86,36 @@ Other runtime controls:
 - **Forwarded headers** (`X-Forwarded-Proto`, `X-Forwarded-For`) are processed.
   App Service terminates TLS and forwards over plain HTTP, so without this the
   app believes every request is insecure - which silently drops `Secure` from
-  cookies and makes the client IP the proxy's address for everyone.
+  cookies and makes the client IP the proxy's address for everyone. They are
+  processed exactly **once**: each pass takes the rightmost remaining entry, so
+  a second pass reads what the caller wrote and the rate limit below can be
+  dodged. `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` makes the framework add a
+  pass of its own; the app then leaves out its own, so the switch is safe
+  on, off or absent.
 - **Antiforgery cookie**: `HttpOnly`, `SameSite=Strict`, and `Secure` outside
   Development. See the trap below before changing this.
 - **Rate limiting**: a fixed window of 240 requests per minute partitioned by
-  client IP, with the circuit's long-lived WebSocket exempted. Generating a
-  Professional puzzle is CPU-bound work any anonymous visitor can trigger, and
-  the Free tier has a daily CPU quota - exhausting it suspends the site.
+  client IP (IPv6 callers by /64, since one subscriber usually holds a whole
+  one). A circuit's WebSocket counts once, as it opens; the messages on it are
+  not counted. The Free tier has a daily CPU quota - exhausting it suspends the
+  site.
+- **Puzzle allowance**: generating a puzzle is CPU-bound work any anonymous
+  visitor can trigger, and it runs over the circuit where the HTTP limit does
+  not reach. Each circuit gets a burst of 10 puzzles, then one every 2 seconds,
+  enforced in `SudokuService`; past that the player sees a short message and
+  keeps the current game. Settings: `PuzzleAllowance:Burst` (1 to 1000) and
+  `PuzzleAllowance:RefillInterval` (above zero, up to one hour); a value out of
+  range stops the app at startup. **What this does not stop:** the allowance is
+  per circuit, so a client that opens many circuits, or keeps reloading, gets a
+  fresh one each time. Only the HTTP rate limit slows that down, and nothing
+  caps the total across all circuits.
 - **Circuit caps**: 20 disconnected circuits retained for 2 minutes (defaults:
   100 for 3 minutes) and a 32 KB maximum received message, bounding what
   abandoned or hostile connections hold on a 1 GB instance.
 - **`AllowedHosts`** is an explicit allow-list, not `*`.
+
+How the rate limit and puzzle allowance were attacked, and what is still open,
+is recorded in [lessons: security](lessons/security.md#abuse-limit-review-2026-12-31).
 
 ### The trap: `CookieSecurePolicy.Always` throws on plain HTTP
 

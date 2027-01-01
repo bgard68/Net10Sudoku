@@ -199,7 +199,9 @@
         <Celebration />
     }
 
-    @if (Session.Message is not null && !Session.IsSolved)
+    @* Winning clears the message, so one set after a win - a refused new game,
+       say - is news the player needs to see beside the banner. *@
+    @if (Session.Message is not null)
     {
         <div class="message">@Session.Message</div>
     }

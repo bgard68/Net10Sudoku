@@ -7,13 +7,13 @@ the same shape - what broke, how it was found, the fix, and the transferable
 lesson - and the full detail is in the git history, where each fix landed as
 its own commit with the reasoning in the message.
 
-There are 38 of them, so they are grouped by the kind of failure rather than
+There are 41 of them, so they are grouped by the kind of failure rather than
 kept in one wall of text:
 
 | Where | What it covers | Entries |
 |---|---|---|
 | [Game correctness](lessons/correctness.md) | Rules, solver, generator and game state - bugs that produced a *wrong answer* rather than a wrong appearance | 6 |
-| [Security](lessons/security.md) | The DevOps security review, plus the two defects the review itself introduced while fixing things | 4 |
+| [Security](lessons/security.md) | The DevOps security review, plus the two defects the review itself introduced while fixing things, and the 2026-12-31 review of the abuse limits | 7 |
 | [Frontend and rendering](lessons/frontend.md) | CSS, layout, input handling and browser behaviour - the largest cluster, because this is where "looks fine" and "works" diverge most | 13 |
 | [Hosting, tooling and deployment](lessons/operations.md) | Configuration, cross-platform scripting and the Azure rollout | 8 |
 | [Testing discipline](lessons/testing.md) | What the tests got wrong about themselves, and the verification habits that resulted | 7 |
@@ -38,6 +38,10 @@ ones where that thing is a human following a procedure rather than a test.
 | Antiforgery cookie losing `Secure` behind the proxy | `SecurityPostureTests.Antiforgery_cookie_is_secure_and_locked_down_in_production` + live smoke check |
 | `SecurePolicy.Always` 500-ing every POST | `SecurityPostureTests.Antiforgery_cookie_policy_does_not_break_plain_http_development` + the smoke test's POST check that first caught it |
 | Forwarded headers removed | `SecurityPostureTests.Forwarded_headers_are_processed` |
+| Forwarded headers processed twice, so the rate limit keyed on caller input | `SecurityPostureTests.RateLimit_CallerVariesTheForwardedForTheyWrote_StillRefusesPast240` |
+| One IPv6 network getting a fresh rate limit per address | `SecurityPostureTests.RateLimit_Ipv6CallerVariesAddressInsideOneSlash64_IsCountedAsOneClient` |
+| Unlimited puzzle generation within one circuit | `PuzzleAllowanceTests` - both generation paths refuse once the burst is spent |
+| **The unused WebSocket exemption starting to work, so opening circuits is no longer counted** | **Nothing automated** - checked once by hand against a local server; see [what remains](lessons/security.md#what-remains) |
 | Duplicate CSP header | `SecurityPostureTests.Exactly_one_content_security_policy_header_is_sent` + smoke check |
 | Security headers dropped | Five `SecurityPostureTests` assertions + the smoke test's header block |
 | `AllowedHosts` widened to `*`, or narrowed to nothing | Paired `Unknown_host_headers_are_rejected` / `The_configured_host_is_still_served` |

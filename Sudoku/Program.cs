@@ -1,9 +1,12 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using Sudoku.Application;
 using Sudoku.Application.Interfaces;
+using Sudoku.Application.Services;
 using Sudoku.Components;
 using Sudoku.Infrastructure;
 using Sudoku.Services;
@@ -52,22 +55,21 @@ builder.Services.AddAntiforgery(options =>
     options.Cookie.SameSite = SameSiteMode.Strict;
 });
 
-// Generating a Professional puzzle is CPU-bound work any anonymous visitor can
-// trigger, and the Free tier has a daily CPU quota - exhausting it suspends the
-// site. This bounds HTTP requests per client; in-game moves travel over the
-// already-established circuit and are unaffected.
+// The Free tier has a daily CPU quota - exhausting it suspends the site. This
+// bounds HTTP requests per client; in-game moves and new puzzles travel over
+// the already-established circuit, where PuzzleAllowance bounds generation.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
     {
-        // The circuit's WebSocket is one long-lived request per player. Counting
-        // it against a per-minute budget would disconnect people mid-game.
+        // Meant to exempt the circuit's WebSocket, but it does not take effect:
+        // the upgrade is counted as one request, so a client over its limit gets
+        // 429 for it. Messages on an open WebSocket are not counted.
         if (http.WebSockets.IsWebSocketRequest)
             return RateLimitPartition.GetNoLimiter("websocket");
 
-        var client = http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        return RateLimitPartition.GetFixedWindowLimiter(client, _ => new FixedWindowRateLimiterOptions
+        return RateLimitPartition.GetFixedWindowLimiter(ClientKey(http.Connection.RemoteIpAddress), _ => new FixedWindowRateLimiterOptions
         {
             // A page load is a handful of requests, so this is far above human
             // use while still capping a flood.
@@ -79,7 +81,8 @@ builder.Services.AddRateLimiter(options =>
 });
 
 // Sudoku DI registrations (Clean Architecture style)
-builder.Services.AddApplication();
+builder.Services.AddApplication(
+    builder.Configuration.GetSection("PuzzleAllowance").Get<PuzzleAllowanceOptions>());
 builder.Services.AddInfrastructure();
 // Scoped = per Blazor circuit, so each connected player gets their own storage.
 builder.Services.AddScoped<GameStorage>();
@@ -89,8 +92,14 @@ builder.Services.AddSingleton(TimeProvider.System);
 
 var app = builder.Build();
 
-// Must run before anything that reads the scheme or the client address.
-app.UseForwardedHeaders();
+// Must run before anything that reads the scheme or the client address, and
+// exactly once: each pass consumes the rightmost X-Forwarded-For entry, so a
+// second one would take an address the caller wrote and hand out a fresh rate
+// limit per request. ASPNETCORE_FORWARDEDHEADERS_ENABLED=true makes the
+// framework put its own pass, using the options above, at the front of the
+// pipeline. This is the same test the framework applies to that switch.
+if (!string.Equals(app.Configuration["ForwardedHeaders_Enabled"], "true", StringComparison.OrdinalIgnoreCase))
+    app.UseForwardedHeaders();
 
 // Response hardening. Applied in every environment so that local runs and the
 // CI smoke test exercise the same headers production serves - a header that is
@@ -153,6 +162,17 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 app.Run();
+
+// One subscriber usually holds a whole IPv6 /64, so counting single addresses
+// would give them a fresh limit for every address in it.
+static string ClientKey(IPAddress? address)
+{
+    if (address is null) return "unknown";
+    if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+    return address.AddressFamily == AddressFamily.InterNetworkV6
+        ? $"{Convert.ToHexString(address.GetAddressBytes(), 0, 8)}/64"
+        : address.ToString();
+}
 
 // Top-level statements compile to an internal Program; the security tests boot
 // the real pipeline through WebApplicationFactory<Program>, which needs it public.

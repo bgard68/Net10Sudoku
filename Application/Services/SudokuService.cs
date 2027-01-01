@@ -13,6 +13,7 @@ public sealed class SudokuService : IGameService
     private readonly ISudokuSolver _solver;
     private readonly ISudokuValidator _validator;
     private readonly IConflictDetector _conflicts;
+    private readonly PuzzleAllowance _allowance;
     private readonly BoardHistory _history = new();
 
     public Board Current { get; private set; } = new();
@@ -28,7 +29,9 @@ public sealed class SudokuService : IGameService
     public bool CanUndo => _history.CanUndo;
     public bool CanRedo => _history.CanRedo;
 
-    public SudokuService(ISudokuGenerator generator, ISudokuSolver solver, ISudokuValidator validator, IConflictDetector conflicts)
+    // Left out, the allowance is the default one - never "no limit".
+    public SudokuService(ISudokuGenerator generator, ISudokuSolver solver, ISudokuValidator validator, IConflictDetector conflicts,
+        PuzzleAllowance? allowance = null)
     {
         ArgumentNullException.ThrowIfNull(generator);
         ArgumentNullException.ThrowIfNull(solver);
@@ -39,10 +42,14 @@ public sealed class SudokuService : IGameService
         _solver = solver;
         _validator = validator;
         _conflicts = conflicts;
+        _allowance = allowance ?? new PuzzleAllowance(TimeProvider.System, new PuzzleAllowanceOptions());
     }
 
+    // Both ways to a new puzzle spend the allowance first, so a refusal throws
+    // PuzzleAllowanceExceededException before the current game is touched.
     public void New(Difficulty difficulty)
     {
+        _allowance.Spend();
         Current = _generator.Generate(difficulty);
         StartFresh();
     }
@@ -52,6 +59,7 @@ public sealed class SudokuService : IGameService
     // stays responsive while it works.
     public async Task NewAsync(Difficulty difficulty)
     {
+        _allowance.Spend();
         var board = await Task.Run(() => _generator.Generate(difficulty));
         Current = board;
         StartFresh();

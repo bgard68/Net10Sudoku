@@ -12,7 +12,7 @@ Every past defect is mapped to whatever detects it today in the
 including the handful that are still guarded only by a human following the
 browser-verification procedure below.
 
-## Unit and integration tests (`Sudoku.Tests`, 271 tests)
+## Unit and integration tests (`Sudoku.Tests`, 291 tests)
 
 The suite spans three levels. Functional tests run over the real service graph
 so they exercise the shipped wiring; unit tests for the coordinator substitute
@@ -58,6 +58,7 @@ Coverage by area:
 | `GameSnapshot` | Full round-trip of values/givens/notes/solution; malformed snapshots rejected |
 | `GameSession` | Restore-or-new startup, corrupt-save fallback, clock resume, persistence cadence, best-time rules (slower win keeps the record, auto-solve never records), solved games clear their save |
 | `GameSession` edges | Reentrancy while generation is in flight (second request ignored), the clock neither runs during generation nor after a win, a tie never beats the record, negative persisted clocks clamp to zero |
+| Puzzle allowance | Burst of 10 then one every 2 seconds on a hand-moved clock, both generation paths share it, idle time never saves up more than the burst, a refusal keeps the current game (or win) and says why, host settings reach the game, values that would remove the limit are rejected |
 | Gameplay flows | Functional end-to-end: complete a game mistake-free; wrong entry corrected by a hint completes with the mistake on record; persist, restore in a fresh circuit and win - best time set, save cleared |
 | Dependency injection | The composition root resolves the same graph `Program.cs` builds: correct implementations, scoped-vs-singleton lifetimes, all three grading techniques, container validates on build |
 | Architecture | Dependency arrows point inward only, asserted over the compiled IL (NetArchTest): Domain references no sibling layer and no web or persistence library, Application never reaches Infrastructure or the host, Infrastructure never sees the host - with compiled assembly references pinned as the backstop for what the shared `Sudoku` namespace root keeps the prefix rules from banning |
@@ -83,6 +84,9 @@ than reaching production. Each test maps to a finding:
 | `Antiforgery_cookie_is_secure_and_locked_down_in_production` | The `Secure` flag being dropped behind the proxy |
 | `Antiforgery_cookie_policy_does_not_break_plain_http_development` | Someone "simplifying" the policy to `Always` everywhere, which throws on non-SSL requests |
 | `Forwarded_headers_are_processed` | Losing the scheme/client-IP awareness the two above depend on |
+| `RateLimit_CallerVariesTheForwardedForTheyWrote_StillRefusesPast240` | A second forwarded-headers pass letting callers pick their own rate-limit key, with the host switch on, off or absent |
+| `ForwardedProto_AnyHostSwitch_TheProxysEntryDecidesTheScheme` | The same fix losing the HTTPS scheme, or trusting one the caller wrote |
+| `RateLimit_Ipv6CallerVariesAddressInsideOneSlash64_IsCountedAsOneClient` | One IPv6 subscriber getting a fresh limit per address |
 | `Unknown_host_headers_are_rejected` / `The_configured_host_is_still_served` | `AllowedHosts` regressing to `*`, **and** a too-narrow value taking the site down |
 | `Not_found_responses_do_not_leak_diagnostics` | Stack traces or framework detail in error pages |
 
@@ -217,7 +221,7 @@ Two independent jobs on every push and PR to `main`:
 
 ```mermaid
 flowchart LR
-    Push["push / pull request"] --> A["build-and-test<br/>restore, Release build,<br/>271 tests"]
+    Push["push / pull request"] --> A["build-and-test<br/>restore, Release build,<br/>291 tests"]
     Push --> B["smoke-test<br/>pwsh tools/smoke-test.ps1 -StartServer<br/>boots the built DLL, 14 HTTP checks"]
 ```
 
